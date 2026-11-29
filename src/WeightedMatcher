@@ -1,0 +1,55 @@
+/**
+ * Score = skill fit + experience gap + free capacity + rating. Each part has
+ * its own weight, so different weights give different matching styles.
+ */
+public class WeightedMatcher implements Matchable {
+    private String label;
+    private int wSkill;
+    private int wGap;
+    private int wLoad;
+    private int wRating;
+
+    public WeightedMatcher(String label, int wSkill, int wGap, int wLoad, int wRating) {
+        this.label = label;
+        this.wSkill = wSkill;
+        this.wGap = wGap;
+        this.wLoad = wLoad;
+        this.wRating = wRating;
+    }
+
+    /** @return the four parts of the score: skill, gap, load, rating */
+    private double[] parts(Student s, Mentor m) {
+        double[] p = new double[4];
+        String goal = s.getGoalSkill();
+        int mentorLevel = m.getSkillLevel(goal);
+        if (mentorLevel == 0) return p;               // mentor lacks the skill: all zeros
+
+        p[0] = wSkill * mentorLevel / 5.0;
+        int gap = mentorLevel - s.getSkillLevel(goal);
+        if (gap >= 1 && gap <= 3) p[1] = wGap;        // ideal: mentor is a little ahead
+        else if (gap > 3) p[1] = wGap * 0.6;          // far ahead, can still help
+        else if (gap == 0) p[1] = wGap * 0.4;         // same level
+        else p[1] = 0;                                // mentor is behind the student
+        p[2] = wLoad * (m.getMaxMentees() - m.getActiveMentees()) / (double) m.getMaxMentees();
+        if (m.getRatingCount() == 0) p[3] = wRating * 0.5;
+        else p[3] = wRating * m.getAverageRating() / 5.0;
+        return p;
+    }
+
+    private String r1(double value) {
+        return "" + (Math.round(value * 10) / 10.0);
+    }
+
+    public double score(Student s, Mentor m) {
+        double[] p = parts(s, m);
+        return Math.round((p[0] + p[1] + p[2] + p[3]) * 10) / 10.0;
+    }
+
+    public String explain(Student s, Mentor m) {
+        double[] p = parts(s, m);
+        return "skill " + r1(p[0]) + "/" + wSkill + " + level-gap " + r1(p[1]) + "/" + wGap
+                + " + free capacity " + r1(p[2]) + "/" + wLoad + " + rating " + r1(p[3]) + "/" + wRating;
+    }
+
+    public String getLabel() { return label; }
+}
