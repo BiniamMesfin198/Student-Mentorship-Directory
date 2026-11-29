@@ -1,0 +1,107 @@
+import java.util.ArrayList;
+
+/**
+ * Ranks mentors for a student and builds learning roadmaps.
+ */
+public class MatchEngine {
+    private DirectoryManager dir;
+    private Matchable matcher;     // interface type: can hold any matching style
+
+    // Jagged array: first item = a skill, the rest = skills to learn first
+    private String[][] prerequisites = {
+        {"Java OOP", "Java Basics"},
+        {"Java Basics", "Programming Logic"},
+        {"Data Structures", "Java OOP", "Programming Logic"},
+        {"Web Development", "HTML", "CSS", "JavaScript"},
+        {"JavaScript", "Programming Logic"},
+        {"Machine Learning", "Python", "Statistics"},
+        {"Python", "Programming Logic"}
+    };
+
+    public MatchEngine(DirectoryManager dir) {
+        this.dir = dir;
+        this.matcher = new WeightedMatcher("Balanced", 40, 20, 20, 20);
+    }
+
+    public Matchable getMatcher() { return matcher; }
+    public void setMatcher(Matchable matcher) { this.matcher = matcher; }
+
+    /**
+     * @param s the student
+     * @return mentors that have the student's goal skill, best match first
+     */
+    public Mentor[] rankMentors(Student s) {
+        Mentor[] all = dir.getMentors();
+        int n = 0;
+        for (Mentor m : all) {
+            if (matcher.score(s, m) > 0) n++;
+        }
+        Mentor[] result = new Mentor[n];
+        double[] scores = new double[n];
+        int k = 0;
+        for (Mentor m : all) {
+            double sc = matcher.score(s, m);
+            if (sc > 0) {
+                result[k] = m;
+                scores[k] = sc;
+                k++;
+            }
+        }
+        // selection sort: put the highest score first
+        for (int i = 0; i < n - 1; i++) {
+            int best = i;
+            for (int j = i + 1; j < n; j++) {
+                if (scores[j] > scores[best]) best = j;
+            }
+            double tempScore = scores[i];
+            scores[i] = scores[best];
+            scores[best] = tempScore;
+            Mentor tempMentor = result[i];
+            result[i] = result[best];
+            result[best] = tempMentor;
+        }
+        return result;
+    }
+
+    /** Prints the steps to reach the student's goal, prerequisites first. */
+    public void printRoadmap(Student s) {
+        ArrayList order = new ArrayList();
+        collect(s.getGoalSkill(), order);
+        for (int i = 0; i < order.size(); i++) {
+            String skill = (String) order.get(i);
+            int mine = s.getSkillLevel(skill);
+            String text = "  Step " + (i + 1) + ": " + skill + "  -> ";
+            if (mine >= 3) {
+                text += "already known (level " + mine + "), skip";
+            } else {
+                Mentor best = bestMentorFor(skill);
+                if (best == null) text += "no mentor available yet (demand signal for admins!)";
+                else text += "contact " + best.getName() + " (" + best.getId() + ", level " + best.getSkillLevel(skill) + ")";
+            }
+            System.out.println(text);
+        }
+    }
+
+    /** Recursion: first add the prerequisites, then the skill itself. */
+    private void collect(String skill, ArrayList order) {
+        if (skill.length() == 0 || order.contains(skill)) return;
+        for (int i = 0; i < prerequisites.length; i++) {
+            if (prerequisites[i][0].equalsIgnoreCase(skill)) {
+                for (int j = 1; j < prerequisites[i].length; j++) collect(prerequisites[i][j], order);
+            }
+        }
+        order.add(skill);
+    }
+
+    private Mentor bestMentorFor(String skill) {
+        Mentor best = null;
+        for (Mentor m : dir.getMentors()) {
+            if (m.getSkillLevel(skill) == 0) continue;
+            if (best == null || m.getSkillLevel(skill) > best.getSkillLevel(skill)
+                    || (m.getSkillLevel(skill) == best.getSkillLevel(skill) && m.getAverageRating() > best.getAverageRating())) {
+                best = m;
+            }
+        }
+        return best;
+    }
+}
