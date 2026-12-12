@@ -4,7 +4,7 @@
  */
 public final class BadgeCalculator {
 
-    /**
+    /** 
      * @param m the mentor
      * @return GOLD, SILVER, BRONZE or "none yet"
      */
