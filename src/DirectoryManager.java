@@ -1,4 +1,4 @@
-import java.util.ArrayList;
+import java.util.ArrayList;  
 
 /**
  * Holds all the data: people, requests, sessions and the current program day.
