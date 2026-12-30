@@ -1,8 +1,3 @@
-/**
- * Scores = skill fit + experience gap + free capacity + rating, each with its own weight.
- * (Owner: Member 2) The scoring formula is unchanged from the progress report; the class
- * only gained explicit @Override annotations and clearer comments.
- */
 public class WeightedMatcher implements Matchable {
     private final String label;
     private final int wSkill, wGap, wLoad, wRating;
@@ -22,10 +17,10 @@ public class WeightedMatcher implements Matchable {
         double skill = wSkill * mentorLevel / 5.0;
         int gap = mentorLevel - s.getSkillLevel(goal);
         double gapPts;
-        if (gap >= 1 && gap <= 3) gapPts = wGap;          // ideal: mentor is a bit ahead
-        else if (gap > 3) gapPts = wGap * 0.6;            // too far ahead, can still help
-        else if (gap == 0) gapPts = wGap * 0.4;           // same level
-        else gapPts = 0;                                  // mentor is behind the student
+        if (gap >= 1 && gap <= 3) gapPts = wGap;
+        else if (gap > 3) gapPts = wGap * 0.6;
+        else if (gap == 0) gapPts = wGap * 0.4;
+        else gapPts = 0;
         double load = wLoad * (m.getMaxMentees() - m.getActiveMentees()) / (double) m.getMaxMentees();
         double rating = (m.getRatingCount() == 0) ? wRating * 0.5 : wRating * m.getAverageRating() / 5.0;
         return new double[]{skill, gapPts, load, rating};

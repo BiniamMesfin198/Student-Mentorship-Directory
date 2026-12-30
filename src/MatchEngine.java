@@ -1,16 +1,10 @@
 import java.util.*;
 import java.util.stream.Collectors;
 
-/**
- * Ranks mentors and builds learning roadmaps. (Owner: Member 2)
- * Final version: the prerequisite table uses List.of (immutable lists) and ranking is a
- * stream pipeline that sorts mentors by a pre-computed score, so the sort never
- * re-scores the same pair twice.
- */
 public class MatchEngine {
     private final DirectoryManager dir;
     private Matchable matcher;
-    private final Map<String, List<String>> prerequisites = new HashMap<>(); // skill -> skills to learn first
+    private final Map<String, List<String>> prerequisites = new HashMap<>();
 
     public MatchEngine(DirectoryManager dir) {
         this.dir = dir;
@@ -27,15 +21,13 @@ public class MatchEngine {
     public Matchable getMatcher() { return matcher; }
     public void setMatcher(Matchable m) { matcher = m; }
 
-    /** Read-only view for tests and reports. */
     public Map<String, List<String>> getPrerequisites() {
         return Collections.unmodifiableMap(prerequisites);
     }
 
-    /** Mentors that can teach the goal, best score first (streams + Comparator). */
     public ArrayList<Mentor> rankMentors(Student s) {
         Map<Mentor, Double> scores = dir.getMentors().stream()
-                .filter(m -> matcher.canMentor(s, m))       // default method from the interface
+                .filter(m -> matcher.canMentor(s, m))
                 .collect(Collectors.toMap(m -> m, m -> matcher.score(s, m),
                         (a, b) -> a, LinkedHashMap::new));
         return scores.entrySet().stream()
@@ -44,7 +36,6 @@ public class MatchEngine {
                 .collect(Collectors.toCollection(ArrayList::new));
     }
 
-    /** Builds the ordered list of skills a student must learn, prerequisites first. */
     public ArrayList<String> buildRoadmap(Student s) {
         LinkedHashSet<String> order = new LinkedHashSet<>();
         collect(s.getGoalSkill(), order);
@@ -78,7 +69,7 @@ public class MatchEngine {
         return dir.getMentors().stream()
                 .filter(m -> m.getSkillLevel(skill) > 0)
                 .max(Comparator.comparingInt((Mentor m) -> m.getSkillLevel(skill))
-                        .thenComparingDouble(Mentor::getAverageRating))  // tie: better rating wins
+                        .thenComparingDouble(Mentor::getAverageRating))
                 .orElse(null);
     }
 }
