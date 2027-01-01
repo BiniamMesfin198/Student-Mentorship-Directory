@@ -1,31 +1,23 @@
-/**
- * A student's request to a mentor. Time is counted in program days.
- */
+import java.time.LocalDate;
+
 public class MentorshipRequest {
-    private static int nextId = 1;      // static: shared by all requests, gives each a new number
+    private static int nextId = 1;
     private int id;
     private String studentId;
     private String mentorId;
     private String topic;
     private RequestStatus status;
-    private int day;                    // the day it became (or last became) pending
+    private LocalDate day;
 
-    public MentorshipRequest(String studentId, String mentorId, String topic, int day) {
-        this.id = nextId;
-        nextId++;
-        this.studentId = studentId;
-        this.mentorId = mentorId;
-        this.topic = topic;
-        this.day = day;
-        this.status = RequestStatus.PENDING;
+    public MentorshipRequest(String studentId, String mentorId, String topic, LocalDate day) {
+        this(nextId, studentId, mentorId, topic, RequestStatus.PENDING, day);
     }
 
-    /** Used when loading from the file: the ID is already known. */
-    public MentorshipRequest(int id, String studentId, String mentorId, String topic, RequestStatus status, int day) {
+    public MentorshipRequest(int id, String studentId, String mentorId, String topic, RequestStatus status, LocalDate day) {
         this.id = id;
         this.studentId = studentId;
         this.mentorId = mentorId;
-        this.topic = topic;
+        this.topic = Skill.clean(topic);
         this.status = status;
         this.day = day;
         if (id >= nextId) nextId = id + 1;
@@ -37,15 +29,16 @@ public class MentorshipRequest {
     public String getTopic() { return topic; }
     public RequestStatus getStatus() { return status; }
     public void setStatus(RequestStatus status) { this.status = status; }
-    public int getDay() { return day; }
-    public void setDay(int day) { this.day = day; }
+    public LocalDate getDay() { return day; }
+    public void setDay(LocalDate day) { this.day = day; }
 
     public String toFileLine() {
-        return "R#" + id + "#" + studentId + "#" + mentorId + "#" + topic + "#" + status + "#" + day;
+        return "R|" + id + "|" + studentId + "|" + mentorId + "|" + FileHandler.enc(topic) + "|" + status + "|" + day;
     }
 
+    @Override
     public String toString() {
         return "#" + id + " student " + studentId + " -> mentor " + mentorId + " | topic: " + topic
-                + " | " + status + " (since day " + day + ")";
+                + " | " + status + " (since " + day + ")";
     }
 }

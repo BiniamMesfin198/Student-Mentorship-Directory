@@ -1,6 +1,7 @@
-/**
- * Session logging, ratings, endorsements and student-to-mentor promotion.
- */
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+
 public class SessionManager {
     public static final int MIN_ENDORSEMENTS = 3;
     public static final int MIN_SESSIONS = 2;
@@ -12,8 +13,8 @@ public class SessionManager {
 
     public String logSession(int requestId, String topic, int rating) {
         MentorshipRequest req = null;
-        for (int i = 0; i < dir.getRequestCount(); i++) {
-            if (dir.getRequest(i).getId() == requestId) req = dir.getRequest(i);
+        for (MentorshipRequest r : dir.getRequests()) {
+            if (r.getId() == requestId) req = r;
         }
         if (req == null || req.getStatus() != RequestStatus.ACCEPTED) return "Sessions can only be logged for ACCEPTED requests.";
         if (rating < 1 || rating > 5) return "Rating must be between 1 and 5.";
@@ -56,11 +57,31 @@ public class SessionManager {
         if (s.totalEndorsements() < MIN_ENDORSEMENTS || s.getCompletedSessions() < MIN_SESSIONS) {
             return "Not ready yet. " + promotionStatus(s);
         }
-        Mentor m = new Mentor(s.getId(), s.getName(), s.getEmail());
-        for (int i = 0; i < s.getSkillCount(); i++) {
-            m.addOrUpdateSkill(s.getSkill(i));        // keeps skills and endorsements
-        }
+        boolean open = dir.getRequests().stream().anyMatch(r -> r.getStudentId().equals(s.getId())
+                && (r.getStatus() == RequestStatus.PENDING || r.getStatus() == RequestStatus.ACCEPTED
+                || r.getStatus() == RequestStatus.WAITLISTED));
+        if (open) return "Finish your open requests before becoming a mentor.";
+        Mentor m = new Mentor(s.getId(), s.getName(), s.getEmail(), "", 2);
+        m.copySkillsFrom(s);
         dir.replacePerson(m);
         return "Congratulations " + s.getName() + "! You are now a MENTOR (capacity 2).";
+    }
+
+    public List<Session> historyForMentor(String mentorId) {
+        Set<Integer> ids = dir.getRequests().stream()
+                .filter(r -> r.getMentorId().equals(mentorId))
+                .map(MentorshipRequest::getId)
+                .collect(Collectors.toSet());
+        return dir.getSessions().stream()
+                .filter(x -> ids.contains(x.getRequestId()))
+                .collect(Collectors.toList());
+    }
+
+    public String historyText(String mentorId) {
+        List<Session> history = historyForMentor(mentorId);
+        if (history.isEmpty()) return "No sessions logged yet.";
+        double average = history.stream().mapToInt(Session::getRating).average().orElse(0);
+        return history.stream().map(Session::toString).collect(Collectors.joining("\n"))
+                + "\nSessions: " + history.size() + " | Average rating: " + String.format("%.1f", average);
     }
 }
