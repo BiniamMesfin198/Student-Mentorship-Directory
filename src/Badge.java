@@ -1,7 +1,3 @@
-/**
- * Badge tiers as an enum with its own fields and methods — a beyond-class construct:
- * the thresholds live with the tier instead of in a chain of if-statements. (Owner: Member 4)
- */
 public enum Badge {
     GOLD("GOLD", 6, 4.5),
     SILVER("SILVER", 4, 4.0),
@@ -22,12 +18,10 @@ public enum Badge {
     public int getMinSessions() { return minSessions; }
     public double getMinAverageRating() { return minAverageRating; }
 
-    /** A mentor earns a tier with enough sessions AND a good enough average rating. */
     public boolean earnedBy(Mentor m) {
         return m.getCompletedSessions() >= minSessions && m.getAverageRating() >= minAverageRating;
     }
 
-    /** Highest tier the mentor currently qualifies for (checked GOLD first, NONE last). */
     public static Badge forMentor(Mentor m) {
         for (Badge b : values()) {
             if (b.earnedBy(m)) return b;
@@ -35,7 +29,6 @@ public enum Badge {
         return NONE;
     }
 
-    /** What the mentor still needs for the next tier. */
     public String nextGoalText() {
         switch (this) {
             case GOLD:   return "Top badge reached!";

@@ -9,19 +9,8 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 
-/**
- * Saves everything to one UTF-8 text file and loads it back. (Owner: Member 5)
- * Beyond-class constructs: java.nio.file (Files/Paths, atomic move, .bak backup),
- * java.util.Base64 for field encoding, a custom checked exception, and try-with-resources.
- *
- * V2 format: every user-entered text field (name, availability, goal, topic, skill names)
- * is Base64-encoded, so those fields may now safely contain # , : ; | — this fixes the
- * "unresolved" file-format limitation from the progress report. Old V1 files can still
- * be read (fields stored raw, stored date becomes the clock offset).
- */
 public class FileHandler {
 
-    /** Custom checked exception: one clear type for all save/load failures. */
     public static class PersistenceException extends Exception {
         private static final long serialVersionUID = 1L;
 
@@ -30,12 +19,10 @@ public class FileHandler {
         }
     }
 
-    /** UTF-8 text -> Base64 (the alphabet A-Za-z0-9+/ never contains , : ; |). */
     public static String enc(String raw) {
         return Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Base64 -> UTF-8 text; falls back to the raw value for legacy V1 files. */
     public static String dec(String field) {
         try {
             return new String(Base64.getDecoder().decode(field), StandardCharsets.UTF_8);
@@ -55,7 +42,6 @@ public class FileHandler {
             for (Session s : dir.getSessions()) sb.append(s.toFileLine()).append('\n');
             Files.write(tmp, sb.toString().getBytes(StandardCharsets.UTF_8));
             if (Files.exists(target)) {
-                // keep one backup of the previous state, then swap atomically
                 Files.copy(target, Paths.get(fileName + ".bak"), StandardCopyOption.REPLACE_EXISTING);
             }
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -64,7 +50,6 @@ public class FileHandler {
         }
     }
 
-    /** Returns false if the file does not exist; throws PersistenceException if unreadable. */
     public static boolean load(DirectoryManager dir, String fileName) throws PersistenceException {
         Path f = Paths.get(fileName);
         if (!Files.exists(f)) return false;
@@ -78,13 +63,13 @@ public class FileHandler {
                 String[] p = line.split("\\|", -1);
                 if (firstLine) {
                     firstLine = false;
-                    if (p[0].equals("V2")) {           // V2: fields are Base64-encoded, clock offset stored
+                    if (p[0].equals("V2")) {
                         v2 = true;
                         dir.setDayOffset(Integer.parseInt(p[1]));
                         continue;
                     }
                 }
-                if (p[0].equals("T")) {                // legacy V1 clock line: stored date becomes the offset
+                if (p[0].equals("T")) {
                     dir.setDayOffset((int) ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(p[1])));
                     continue;
                 }
@@ -94,7 +79,7 @@ public class FileHandler {
                         s.setGoalSkill(v2 ? dec(p[5]) : p[5]);
                         s.setCompletedSessions(Integer.parseInt(p[6]));
                         s.skillsFromFile(p[7], v2);
-                        dir.addPerson(s);
+                        add(dir, s);
                         break;
                     }
                     case "M": {
@@ -105,29 +90,48 @@ public class FileHandler {
                         m.setRatingCount(Integer.parseInt(p[8]));
                         m.setCompletedSessions(Integer.parseInt(p[9]));
                         m.skillsFromFile(p[10], v2);
-                        dir.addPerson(m);
+                        add(dir, m);
                         break;
                     }
                     case "A": {
                         Administrator a = Administrator.fromFile(p[1], v2 ? dec(p[2]) : p[2], p[3], p[4]);
-                        dir.addPerson(a);
+                        add(dir, a);
                         break;
                     }
                     case "R":
-                        dir.getRequests().add(new MentorshipRequest(Integer.parseInt(p[1]), p[2], p[3],
+                        dir.addRequest(new MentorshipRequest(Integer.parseInt(p[1]), p[2], p[3],
                                 v2 ? dec(p[4]) : p[4], RequestStatus.valueOf(p[5]), LocalDate.parse(p[6])));
                         break;
                     case "L":
-                        dir.getSessions().add(new Session(Integer.parseInt(p[1]), LocalDate.parse(p[2]),
+                        dir.addSession(new Session(Integer.parseInt(p[1]), LocalDate.parse(p[2]),
                                 v2 ? dec(p[3]) : p[3], Integer.parseInt(p[4])));
                         break;
                     default:
-                        break; // unknown line types are ignored, so newer files stay forward-compatible
+                        break;
                 }
             }
             return true;
         } catch (IOException e) {
             throw new PersistenceException("Could not read " + fileName, e);
+        } catch (RuntimeException e) {
+            String kept = quarantine(f);
+            String extra = kept.isEmpty() ? "" : "; the original file was kept as " + kept;
+            throw new PersistenceException("Corrupted data in " + fileName + " (" + e.getMessage() + ")" + extra, e);
+        }
+    }
+
+    private static void add(DirectoryManager dir, Person p) {
+        String error = dir.addPerson(p);
+        if (error != null) throw new IllegalStateException("record " + p.getId() + ": " + error);
+    }
+
+    private static String quarantine(Path f) {
+        String kept = f.toString() + ".corrupt-" + System.currentTimeMillis();
+        try {
+            Files.move(f, Paths.get(kept), StandardCopyOption.REPLACE_EXISTING);
+            return kept;
+        } catch (IOException e) {
+            return "";
         }
     }
 }

@@ -2,13 +2,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Scanner;
 
-/**
- * Menu-driven console app: Student Skills & Mentorship Directory. (Owner: Member 5)
- * Final version adds the progress-report items: mentor session history (14), an
- * administrator login for the reports area with file export (15), and built-in
- * self-tests (19). The clock now runs on the real system date; option 17 only adds
- * test days on top of it.
- */
 public class Main {
     private static final String DATA_FILE = "directory_data.txt";
     private static final Scanner in = new Scanner(System.in);
@@ -18,17 +11,8 @@ public class Main {
     private static MatchEngine engine;
 
     public static void main(String[] args) {
-        try {
-            if (!FileHandler.load(dir, DATA_FILE)) {
-                SeedData.load(dir);
-                System.out.println("(First run: demo data loaded. Students S001-S004, mentors M001-M003,"
-                        + " admin A001 with password \"admin123\".)");
-            }
-        } catch (FileHandler.PersistenceException e) {
-            System.out.println("Could not read data file (" + e.getMessage() + "). Starting with demo data.");
-            dir.clearAll();
-            SeedData.load(dir);
-        }
+        String notice = AppSupport.loadOrSeed(dir, DATA_FILE);
+        if (!notice.isEmpty()) System.out.println(notice);
         requests = new RequestManager(dir);
         sessions = new SessionManager(dir);
         engine = new MatchEngine(dir);
@@ -84,9 +68,13 @@ public class Main {
         System.out.println("10. Close a mentorship      20. Save now      0. Save & exit");
     }
 
-    // ---------- input helpers ----------
     private static String ask(String prompt) {
         System.out.print(prompt);
+        if (!in.hasNextLine()) {
+            System.out.println();
+            save();
+            System.exit(0);
+        }
         return in.nextLine().trim();
     }
 
@@ -96,7 +84,7 @@ public class Main {
             try {
                 int n = Integer.parseInt(text);
                 if (n >= min && n <= max) return n;
-            } catch (NumberFormatException e) { /* fall through */ }
+            } catch (NumberFormatException e) {  }
             System.out.println("Please enter a number from " + min + " to " + max + ".");
         }
     }
@@ -115,7 +103,6 @@ public class Main {
         return null;
     }
 
-    // ---------- features ----------
     private static void registerStudent() {
         String id = ask("New ID (e.g. S010): ");
         String name = ask("Full name: ");
@@ -123,7 +110,7 @@ public class Main {
         int exp = readInt("Experience level 1-5: ", 1, 5);
         Student s = new Student(id, name, email, exp);
         s.setGoalSkill(ask("Learning goal skill (e.g. Java OOP): "));
-        String err = dir.addPerson(s);
+        String err = dir.register(s);
         System.out.println(err == null ? "Welcome, " + name + "!" : "Could not register: " + err);
     }
 
@@ -133,7 +120,7 @@ public class Main {
         String email = ask("Email (e.g. name@sit.edu): ");
         String avail = ask("Availability (e.g. Weekends): ");
         int max = readInt("Max mentees at once (1-10): ", 1, 10);
-        String err = dir.addPerson(new Mentor(id, name, email, avail, max));
+        String err = dir.register(new Mentor(id, name, email, avail, max));
         System.out.println(err == null ? "Mentor registered. Add your skills with option 3." : "Could not register: " + err);
     }
 
@@ -166,23 +153,16 @@ public class Main {
     private static void findMentors() {
         Student s = askStudent();
         if (s == null) return;
-        if (s.getGoalSkill().isEmpty()) s.setGoalSkill(ask("You have no goal yet. Goal skill: "));
-        ArrayList<Mentor> ranked = engine.rankMentors(s);
-        System.out.println("Matching style: " + engine.getMatcher().getLabel() + " | Goal: " + s.getGoalSkill());
-        if (ranked.isEmpty()) System.out.println("No mentor has this skill yet. The admins will see your demand!");
-        int rank = 1;
-        for (Mentor m : ranked) {
-            System.out.printf("%d. %s (%s) - MATCH %.1f%%  [%s]%n   %s%n", rank++, m.getName(), m.getId(),
-                    engine.getMatcher().score(s, m), m.getBadge(), engine.getMatcher().explain(s, m));
-        }
+        String goal = ask("Goal skill (blank keeps \"" + s.getGoalSkill() + "\"): ");
+        if (!goal.isEmpty()) s.setGoalSkill(goal);
+        System.out.print(AppSupport.rankingText(engine, s));
     }
 
     private static void roadmap() {
         Student s = askStudent();
         if (s == null) return;
         if (s.getGoalSkill().isEmpty()) { System.out.println("Set a goal first (option 6)."); return; }
-        System.out.println("Roadmap to: " + s.getGoalSkill());
-        for (String line : engine.buildRoadmap(s)) System.out.println("  " + line);
+        System.out.print(AppSupport.roadmapText(engine, s));
     }
 
     private static void sendRequest() {
@@ -206,8 +186,14 @@ public class Main {
         String id = ask("Request number to answer (blank to skip): ");
         if (id.isEmpty()) return;
         try {
-            String a = ask("Accept? (y/n): ");
-            System.out.println(requests.respond(m.getId(), Integer.parseInt(id), a.equalsIgnoreCase("y")));
+            int num = Integer.parseInt(id);
+            String a;
+            while (true) {
+                a = ask("Accept? (y/n): ").toLowerCase();
+                if (a.equals("y") || a.equals("n")) break;
+                System.out.println("Please answer y (accept) or n (decline).");
+            }
+            System.out.println(requests.respond(m.getId(), num, a.equals("y")));
         } catch (NumberFormatException e) {
             System.out.println("Not a valid number.");
         }
@@ -248,15 +234,12 @@ public class Main {
         }
     }
 
-    /** Progress-report item: a mentor reviews the sessions they gave. */
     private static void mentorHistory() {
         Mentor m = askMentor("Your mentor ID: ");
         if (m == null) return;
         System.out.println(sessions.historyText(m.getId()));
     }
 
-    /** Progress-report item: reports are now protected by the administrator login,
-     *  and the admin can export them to a text file. Demo login: A001 / admin123. */
     private static void adminArea() {
         String id = ask("Admin ID (demo: A001): ");
         if (!(dir.find(id) instanceof Administrator)) {
@@ -281,11 +264,21 @@ public class Main {
     }
 
     private static void deleteProfile() {
+        String adminId = ask("Admin ID (needed to delete): ");
+        Person a = dir.find(adminId);
+        if (!(a instanceof Administrator) || !((Administrator) a).checkPassword(ask("Password: "))) {
+            System.out.println("Access denied.");
+            return;
+        }
         String id = ask("ID to delete: ");
+        if (dir.isLastAdmin(id)) {
+            System.out.println("The last administrator cannot be deleted.");
+            return;
+        }
         if (!ask("Really delete " + id + "? (y/n): ").equalsIgnoreCase("y")) return;
         if (dir.deletePerson(id)) {
-            requests.cleanupFor(id);
-            System.out.println("Profile deleted.");
+            String promo = requests.cleanupFor(id);
+            System.out.println("Profile deleted." + (promo.isEmpty() ? "" : "\n" + promo));
         } else {
             System.out.println("ID not found.");
         }
@@ -308,7 +301,6 @@ public class Main {
         System.out.println("Now using: " + engine.getMatcher().getLabel());
     }
 
-    /** Runs the automated test suite against a scratch directory (never touches live data). */
     private static void runSelfTests() {
         System.out.println(TestRunner.runAll());
     }

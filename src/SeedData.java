@@ -1,8 +1,3 @@
-/**
- * Demo data so the program is never empty on first run. (Owner: Member 5)
- * Final version also seeds an administrator (progress-report item "Administrator login")
- * so the reports area can be opened immediately: ID A001, password admin123.
- */
 public class SeedData {
     public static void load(DirectoryManager dir) {
         dir.addPerson(new Administrator("A001", "Lab Admin", "admin@sit.edu", "admin123"));

@@ -1,36 +1,46 @@
+import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.image.BufferedImage;
+import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
+import javax.swing.border.TitledBorder;
+import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 
-/**
- * Optional graphical front end built with Swing — the "GUI" beyond-class construct the
- * final presentation sheet awards extra points for. It reuses exactly the same managers
- * (DirectoryManager, RequestManager, SessionManager, MatchEngine) and the same data file
- * as the console Main, so both front ends share one model. The console app stays the
- * main demo path; this window is the "we also investigated GUIs" demonstration.
- * Run with: java -cp out GuiLauncher   (needs a display, not headless)
- * (Owner: Member 5)
- */
 public class GuiLauncher {
     private static final String DATA_FILE = "directory_data.txt";
     private static final DirectoryManager dir = new DirectoryManager();
     private static RequestManager requests;
     private static SessionManager sessions;
     private static MatchEngine engine;
+
+    private static final Color HEADER_BG = new Color(0x08313A);
+    private static final Color HEADER_ACCENT = new Color(0xE25523);
+    private static final Color HEADER_TEXT = new Color(0xFFFFFF);
+    private static final Color HEADER_SUBTEXT = new Color(0xB9CFD4);
+    private static final Color SIDE_BG = new Color(0xF4F6F7);
+    private static final Color STRIPE = new Color(0xEDF3F5);
+    private static final Color SECTION_TEXT = new Color(0x114C57);
 
     private static JFrame frame;
     private static DefaultTableModel model;
@@ -40,48 +50,68 @@ public class GuiLauncher {
         try {
             UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         } catch (Exception e) {
-            // default look and feel is fine
         }
-        // managers first, then data: loadData() rebuilds the waiting lists and runs expiry
         requests = new RequestManager(dir);
         sessions = new SessionManager(dir);
         engine = new MatchEngine(dir);
         loadData();
-        SwingUtilities.invokeLater(GuiLauncher::buildUi);
+        String snapshot = null;
+        for (int i = 0; i < args.length - 1; i++) {
+            if ("--snapshot".equals(args[i])) snapshot = args[i + 1];
+        }
+        final String snap = snapshot;
+        SwingUtilities.invokeLater(() -> buildUi(snap));
     }
 
     private static void loadData() {
-        try {
-            if (!FileHandler.load(dir, DATA_FILE)) {
-                SeedData.load(dir);
-                note("(First run: demo data loaded. Students S001-S004, mentors M001-M003,"
-                        + " admin A001 with password \"admin123\".)");
-            }
-        } catch (FileHandler.PersistenceException e) {
-            dir.clearAll();
-            SeedData.load(dir);
-            note("Could not read the data file, demo data loaded instead.");
-        }
-        // the RequestManager was built before the data was loaded, so the saved
-        // waiting lists must be rebuilt now - otherwise waiting students never move up
+        String notice = AppSupport.loadOrSeed(dir, DATA_FILE);
+        if (!notice.isEmpty()) note(notice);
         requests.rebuildWaitlists();
         requests.expireOldRequests();
     }
 
-    // ---------- UI construction ----------
-    private static void buildUi() {
+    private static void buildUi(String snapshotPath) {
         frame = new JFrame("SIT Student Skills & Mentorship Directory (GUI)");
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setSize(1000, 640);
+        frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        frame.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent e) { saveAndExit(); }
+        });
+        frame.setSize(1050, 660);
         frame.setLocationRelativeTo(null);
 
-        String[] columns = {"ID", "Role", "Name", "Email", "Details"};
+        JPanel header = new JPanel(new BorderLayout());
+        header.setBackground(HEADER_BG);
+        header.setBorder(BorderFactory.createEmptyBorder(14, 18, 14, 18));
+        JLabel title = new JLabel("SIT Student Skills & Mentorship Directory");
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 19f));
+        title.setForeground(HEADER_TEXT);
+        JLabel subtitle = new JLabel("Students, mentors and admins in one place");
+        subtitle.setFont(subtitle.getFont().deriveFont(Font.PLAIN, 12f));
+        subtitle.setForeground(HEADER_SUBTEXT);
+        JPanel headerText = new JPanel();
+        headerText.setOpaque(false);
+        headerText.setLayout(new BoxLayout(headerText, BoxLayout.Y_AXIS));
+        title.setAlignmentX(Component.LEFT_ALIGNMENT);
+        subtitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+        headerText.add(title);
+        headerText.add(subtitle);
+        header.add(headerText, BorderLayout.CENTER);
+        JPanel accent = new JPanel();
+        accent.setBackground(HEADER_ACCENT);
+        accent.setPreferredSize(new Dimension(0, 4));
+        header.add(accent, BorderLayout.SOUTH);
+
+        String[] columns = {"ID", "Name", "Role", "Goal / Availability", "Key info", "Email"};
         model = new DefaultTableModel(columns, 0) {
             @Override
             public boolean isCellEditable(int row, int column) { return false; }
         };
         JTable table = new JTable(model);
-        table.setRowHeight(22);
+        table.setRowHeight(24);
+        table.setShowGrid(true);
+        table.setGridColor(new Color(0xDCE4E7));
+        table.getTableHeader().setReorderingAllowed(false);
+        table.setDefaultRenderer(Object.class, new ZebraRenderer());
         refreshTable();
 
         log = new JTextArea();
@@ -89,45 +119,79 @@ public class GuiLauncher {
         log.setLineWrap(true);
         log.setWrapStyleWord(true);
         JScrollPane logScroll = new JScrollPane(log);
-        logScroll.setPreferredSize(new Dimension(960, 170));
+        logScroll.setPreferredSize(new Dimension(1000, 150));
+        logScroll.setBorder(BorderFactory.createTitledBorder(
+                BorderFactory.createEtchedBorder(), "Activity log",
+                TitledBorder.LEFT, TitledBorder.TOP));
 
-        JPanel buttons = new JPanel();
-        buttons.setLayout(new BoxLayout(buttons, BoxLayout.Y_AXIS));
-        buttons.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-        buttons.add(button("Refresh table", GuiLauncher::refreshTable));
-        buttons.add(spacer());
-        buttons.add(button("Register student", GuiLauncher::registerStudent));
-        buttons.add(button("Register mentor", GuiLauncher::registerMentor));
-        buttons.add(button("Add / update skill", GuiLauncher::addSkill));
-        buttons.add(spacer());
-        buttons.add(button("Search by skill", GuiLauncher::searchSkill));
-        buttons.add(button("Find my best mentors", GuiLauncher::findMentors));
-        buttons.add(button("Learning roadmap", GuiLauncher::roadmap));
-        buttons.add(spacer());
-        buttons.add(button("Send mentorship request", GuiLauncher::sendRequest));
-        buttons.add(button("Mentor inbox (answer)", GuiLauncher::mentorInbox));
-        buttons.add(button("Close a mentorship", GuiLauncher::closeMentorship));
-        buttons.add(spacer());
-        buttons.add(button("Log session + rate", GuiLauncher::logSession));
-        buttons.add(button("My session history", GuiLauncher::mentorHistory));
-        buttons.add(button("Endorse a skill", GuiLauncher::endorse));
-        buttons.add(button("Promotion check", GuiLauncher::promotion));
-        buttons.add(spacer());
-        buttons.add(button("Admin reports (login)", GuiLauncher::adminReports));
-        buttons.add(button("Save now", GuiLauncher::saveNow));
-        buttons.add(button("Save & exit", () -> { saveNow(); System.exit(0); }));
+        JPanel side = new JPanel();
+        side.setLayout(new BoxLayout(side, BoxLayout.Y_AXIS));
+        side.setBackground(SIDE_BG);
+        side.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        side.setPreferredSize(new Dimension(215, 620));
+        side.add(section("DIRECTORY"));
+        side.add(button("Refresh table", GuiLauncher::refreshTable));
+        side.add(button("Register student", GuiLauncher::registerStudent));
+        side.add(button("Register mentor", GuiLauncher::registerMentor));
+        side.add(button("Add / update skill", GuiLauncher::addSkill));
+        side.add(button("Search by skill", GuiLauncher::searchSkill));
+        side.add(section("MATCHING"));
+        side.add(button("Set learning goal", GuiLauncher::setGoal));
+        side.add(button("Find my best mentors", GuiLauncher::findMentors));
+        side.add(button("Learning roadmap", GuiLauncher::roadmap));
+        side.add(section("MENTORSHIP"));
+        side.add(button("Send mentorship request", GuiLauncher::sendRequest));
+        side.add(button("Mentor inbox (answer)", GuiLauncher::mentorInbox));
+        side.add(button("Close a mentorship", GuiLauncher::closeMentorship));
+        side.add(section("GROWTH"));
+        side.add(button("Log session + rate", GuiLauncher::logSession));
+        side.add(button("My session history", GuiLauncher::mentorHistory));
+        side.add(button("Endorse a skill", GuiLauncher::endorse));
+        side.add(button("Promotion check", GuiLauncher::promotion));
+        side.add(section("ADMIN & DATA"));
+        side.add(button("Admin reports (login)", GuiLauncher::adminReports));
+        side.add(button("Save now", GuiLauncher::saveNow));
+        side.add(button("Save & exit", GuiLauncher::saveAndExit));
+        side.add(Box.createVerticalGlue());
 
-        frame.add(buttons, java.awt.BorderLayout.WEST);
-        frame.add(new JScrollPane(table), java.awt.BorderLayout.CENTER);
-        frame.add(logScroll, java.awt.BorderLayout.SOUTH);
+        JScrollPane sideScroll = new JScrollPane(side);
+        sideScroll.setBorder(null);
+        sideScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        sideScroll.getVerticalScrollBar().setUnitIncrement(16);
+
+        frame.add(header, BorderLayout.NORTH);
+        frame.add(sideScroll, BorderLayout.WEST);
+        frame.add(new JScrollPane(table), BorderLayout.CENTER);
+        frame.add(logScroll, BorderLayout.SOUTH);
         frame.setVisible(true);
         note("Loaded " + dir.getAllPeople().size() + " people. Today: " + dir.getToday());
+        if (snapshotPath != null) snapshot(snapshotPath);
+    }
+
+    private static class ZebraRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable t, Object v, boolean sel,
+                boolean foc, int row, int col) {
+            Component c = super.getTableCellRendererComponent(t, v, sel, foc, row, col);
+            if (!sel) c.setBackground(row % 2 == 0 ? Color.WHITE : STRIPE);
+            return c;
+        }
+    }
+
+    private static JLabel section(String text) {
+        JLabel l = new JLabel(text);
+        l.setFont(l.getFont().deriveFont(Font.BOLD, 11f));
+        l.setForeground(SECTION_TEXT);
+        l.setBorder(BorderFactory.createEmptyBorder(12, 2, 4, 2));
+        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return l;
     }
 
     private static JButton button(String text, Runnable action) {
         JButton b = new JButton(text);
-        b.setAlignmentX(Component.CENTER_ALIGNMENT);
-        b.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
+        b.setHorizontalAlignment(SwingConstants.LEFT);
+        b.setAlignmentX(Component.LEFT_ALIGNMENT);
+        b.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
         b.addActionListener(e -> {
             try {
                 action.run();
@@ -140,11 +204,25 @@ public class GuiLauncher {
         return b;
     }
 
-    private static Component spacer() {
-        return Box.createVerticalStrut(8);
+    private static void snapshot(String path) {
+        try {
+            frame.repaint();
+            Thread.sleep(300);
+            BufferedImage img = (BufferedImage) frame.getContentPane().createImage(
+                    frame.getContentPane().getWidth(), frame.getContentPane().getHeight());
+            frame.getContentPane().paintAll(img.getGraphics());
+            ImageIO.write(img, "png", new File(path));
+            System.out.println("Snapshot saved to " + path);
+        } catch (Exception e) {
+            System.out.println("Snapshot failed: " + e.getMessage());
+        }
     }
 
-    // ---------- dialog helpers ----------
+    private static void saveAndExit() {
+        saveNow();
+        System.exit(0);
+    }
+
     private static String ask(String message) {
         String v = JOptionPane.showInputDialog(frame, message);
         return v == null ? "" : v.trim();
@@ -152,20 +230,18 @@ public class GuiLauncher {
 
     private static int askInt(String message, int min, int max) {
         while (true) {
-            // asked directly (not via ask()) so Cancel can be told apart from a blank answer
             String v = JOptionPane.showInputDialog(frame, message + " (" + min + "-" + max + "):");
-            if (v == null) {   // Cancel or closed box: abort the action, never loop
+            if (v == null) {
                 throw new DialogCancelledException();
             }
             try {
                 int n = Integer.parseInt(v.trim());
                 if (n >= min && n <= max) return n;
-            } catch (NumberFormatException e) { /* try again */ }
+            } catch (NumberFormatException e) {  }
             error("Please enter a number from " + min + " to " + max + ".");
         }
     }
 
-    /** Cancel on a number dialog aborts the whole action instead of looping forever. */
     private static class DialogCancelledException extends RuntimeException { }
 
     private static void say(String message) {
@@ -177,7 +253,7 @@ public class GuiLauncher {
     }
 
     private static void note(String text) {
-        if (log == null) {          // called before the window exists: fall back to the console
+        if (log == null) {
             System.out.println(text);
             return;
         }
@@ -185,39 +261,32 @@ public class GuiLauncher {
         log.setCaretPosition(log.getDocument().getLength());
     }
 
+    private static String askOrCancel(String message) {
+        String v = JOptionPane.showInputDialog(frame, message);
+        if (v == null) throw new DialogCancelledException();
+        return v.trim();
+    }
+
     private static Student askStudent() {
-        Person p = dir.find(ask("Your student ID:"));
+        Person p = dir.find(askOrCancel("Your student ID:"));
         if (p instanceof Student) return (Student) p;
         error("No student with that ID.");
         return null;
     }
 
     private static Mentor askMentor() {
-        Person p = dir.find(ask("Your mentor ID:"));
+        Person p = dir.find(askOrCancel("Your mentor ID:"));
         if (p instanceof Mentor) return (Mentor) p;
         error("No mentor with that ID.");
         return null;
     }
 
-    // ---------- actions (same logic as the console menu) ----------
     private static void refreshTable() {
         requests.expireOldRequests();
         model.setRowCount(0);
         for (Person p : dir.getAllPeople()) {
-            String details;
-            if (p instanceof Mentor) {
-                Mentor m = (Mentor) p;
-                details = "badge: " + m.getBadge() + " | capacity " + m.getActiveMentees() + "/" + m.getMaxMentees()
-                        + " | avg " + String.format("%.1f", m.getAverageRating());
-            } else if (p instanceof Student) {
-                Student s = (Student) p;
-                details = "exp " + s.getExperience() + "/5 | goal: "
-                        + (s.getGoalSkill().isEmpty() ? "-" : s.getGoalSkill())
-                        + " | sessions " + s.getCompletedSessions();
-            } else {
-                details = "lab staff (admin area)";
-            }
-            model.addRow(new String[]{p.getId(), p.getRole(), p.getName(), p.getEmail(), details});
+            model.addRow(new String[]{p.getId(), p.getName(), p.getRole(),
+                    p.goalOrAvailability(), p.summary(), p.getEmail()});
         }
     }
 
@@ -225,7 +294,7 @@ public class GuiLauncher {
         Student s = new Student(ask("New ID (e.g. S010):"), ask("Full name:"),
                 ask("Email (e.g. name@sit.edu):"), askInt("Experience level", 1, 5));
         s.setGoalSkill(ask("Learning goal skill (e.g. Java OOP):"));
-        String err = dir.addPerson(s);
+        String err = dir.register(s);
         if (err == null) {
             say("Welcome, " + s.getName() + "!");
             refreshTable();
@@ -238,7 +307,7 @@ public class GuiLauncher {
         Mentor m = new Mentor(ask("New ID (e.g. M010):"), ask("Full name:"),
                 ask("Email (e.g. name@sit.edu):"), ask("Availability (e.g. Weekends):"),
                 askInt("Max mentees at once", 1, 10));
-        String err = dir.addPerson(m);
+        String err = dir.register(m);
         if (err == null) {
             say("Mentor registered. Use 'Add / update skill' to list expertise.");
             refreshTable();
@@ -265,36 +334,35 @@ public class GuiLauncher {
         note(sb.toString());
     }
 
+    private static void setGoal() {
+        Student s = askStudent();
+        if (s == null) return;
+        String goal = askOrCancel("New goal skill:");
+        if (goal.isEmpty()) return;
+        s.setGoalSkill(goal);
+        note("Goal of " + s.getName() + " is now " + s.getGoalSkill() + ".");
+        refreshTable();
+    }
+
     private static void findMentors() {
         Student s = askStudent();
         if (s == null) return;
         if (s.getGoalSkill().isEmpty()) s.setGoalSkill(ask("You have no goal yet. Goal skill:"));
-        ArrayList<Mentor> ranked = engine.rankMentors(s);
-        note("Matching style: " + engine.getMatcher().getLabel() + " | Goal: " + s.getGoalSkill());
-        if (ranked.isEmpty()) { note("No mentor has this skill yet. The admins will see your demand!"); return; }
-        int rank = 1;
-        StringBuilder sb = new StringBuilder();
-        for (Mentor m : ranked) {
-            sb.append(String.format("%d. %s (%s) - MATCH %.1f%%  [%s]%n   %s%n", rank++, m.getName(), m.getId(),
-                    engine.getMatcher().score(s, m), m.getBadge(), engine.getMatcher().explain(s, m)));
-        }
-        note(sb.toString());
+        note(AppSupport.rankingText(engine, s));
     }
 
     private static void roadmap() {
         Student s = askStudent();
         if (s == null) return;
-        if (s.getGoalSkill().isEmpty()) { error("Set a goal via 'Add / update skill' first."); return; }
-        StringBuilder sb = new StringBuilder("Roadmap to: " + s.getGoalSkill() + "\n");
-        for (String line : engine.buildRoadmap(s)) sb.append("  ").append(line).append('\n');
-        note(sb.toString());
+        if (s.getGoalSkill().isEmpty()) { error("Set a goal with 'Set learning goal' first."); return; }
+        note(AppSupport.roadmapText(engine, s));
     }
 
     private static void sendRequest() {
         Student s = askStudent();
         if (s == null) return;
-        String mentorId = ask("Mentor ID:");
-        String topic = ask("Topic (blank = your goal \"" + s.getGoalSkill() + "\"):");
+        String mentorId = askOrCancel("Mentor ID:");
+        String topic = askOrCancel("Topic (blank = your goal \"" + s.getGoalSkill() + "\"):");
         if (topic.isEmpty()) topic = s.getGoalSkill();
         String result = requests.sendRequest(s.getId(), mentorId, topic);
         say(result);
@@ -310,20 +378,41 @@ public class GuiLauncher {
         note("Inbox of " + m.getName() + ":\n" + sb);
         String id = ask("Request number to answer (blank to skip):");
         if (id.isEmpty()) return;
-        boolean accept = ask("Accept? (y/n):").equalsIgnoreCase("y");
-        say(requests.respond(m.getId(), Integer.parseInt(id), accept));
+        int num;
+        try {
+            num = Integer.parseInt(id);
+        } catch (NumberFormatException e) {
+            error("Not a valid request number.");
+            return;
+        }
+        int go = JOptionPane.showConfirmDialog(frame, "Accept request #" + num + " ?",
+                "Answer request", JOptionPane.YES_NO_OPTION);
+        if (go == JOptionPane.CLOSED_OPTION) { note("Left unanswered."); return; }
+        say(requests.respond(m.getId(), num, go == JOptionPane.YES_OPTION));
         refreshTable();
     }
 
     private static void closeMentorship() {
-        String result = requests.closeMentorship(Integer.parseInt(ask("Request number:")));
-        say(result);
+        int id;
+        try {
+            id = Integer.parseInt(askOrCancel("Request number:"));
+        } catch (NumberFormatException e) {
+            error("Not a valid request number.");
+            return;
+        }
+        say(requests.closeMentorship(id));
         refreshTable();
     }
 
     private static void logSession() {
-        int id = Integer.parseInt(ask("Request number of the mentorship:"));
-        String topic = ask("Session topic:");
+        int id;
+        try {
+            id = Integer.parseInt(askOrCancel("Request number of the mentorship:"));
+        } catch (NumberFormatException e) {
+            error("Not a valid request number.");
+            return;
+        }
+        String topic = askOrCancel("Session topic:");
         int rating = askInt("Rating for the mentor", 1, 5);
         say(sessions.logSession(id, topic, rating));
         refreshTable();

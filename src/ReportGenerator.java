@@ -8,14 +8,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/**
- * Admin reports: demand, supply, activity, leaderboard + export to a text file. (Owner: Member 5)
- * Final version adds the progress-report item "report export" (java.nio.file.Files.writeString)
- * and builds the statistics with stream Collectors (groupingBy) instead of manual counting loops.
- */
 public class ReportGenerator {
 
-    /** Topic -> number of requests, in the order the topics were first requested (stable ties). */
     private static Map<String, Long> demandCounts(DirectoryManager dir) {
         return dir.getRequests().stream()
                 .collect(Collectors.groupingBy(r -> r.getTopic().toLowerCase(),
@@ -81,16 +75,11 @@ public class ReportGenerator {
         return sb.toString();
     }
 
-    /** All four reports in one string (used by the export and by the GUI). */
     public static String allReports(DirectoryManager dir, RequestManager rm) {
         return activitySummary(dir, rm) + "\n" + mostRequested(dir) + "\n"
                 + demandVsSupply(dir) + "\n" + leaderboard(dir);
     }
 
-    /**
-     * Progress-report item: writes every report to a timestamped UTF-8 text file and
-     * returns the path it created, e.g. sit_reports_report_20261223_181500.txt.
-     */
     public static Path exportToFile(DirectoryManager dir, RequestManager rm, String baseName) throws IOException {
         DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
         Path out = Paths.get(baseName + "_report_" + LocalDateTime.now().format(fmt) + ".txt");

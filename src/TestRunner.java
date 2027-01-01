@@ -3,14 +3,6 @@ import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.util.ArrayList;
 
-/**
- * Automated test suite (progress-report item), written as a small self-made framework
- * so the project stays dependency-free: every check prints PASS/FAIL, the summary shows
- * the totals, and main() exits with a non-zero status on failure so a build script
- * can detect it. It always builds its own scratch DirectoryManager, so running the
- * suite (from the console menu, option 19, or "java TestRunner") never touches live data.
- * (Owner: Member 5)
- */
 public class TestRunner {
     private static int passed = 0;
     private static int failed = 0;
@@ -31,17 +23,20 @@ public class TestRunner {
         failed = 0;
         log.setLength(0);
         testRegistrationValidation();
+        testIdValidation();
         testSaveLoadSpecialCharacters();
         testLegacyV1File();
         testRequestLimitAndDuplicates();
         testExpiryOnRealClock();
         testWaitlistOrder();
+        testWaitlistNotStuck();
         testMatchScores();
         testRoadmapOrder();
         testBadges();
         testSessionsAndHistory();
         testAdminLogin();
         testEndorseAndPromotion();
+        testBugFixes();
         log.append("-----\n").append(passed + failed).append(" checks: ")
                 .append(passed).append(" passed, ").append(failed).append(" failed")
                 .append(failed == 0 ? " - ALL OK" : " - FIX THE FAILURES ABOVE").append('\n');
@@ -53,7 +48,6 @@ public class TestRunner {
         System.exit(failed == 0 ? 0 : 1);
     }
 
-    // ---------- suite ----------
     private static void testRegistrationValidation() {
         DirectoryManager dir = new DirectoryManager();
         SeedData.load(dir);
@@ -67,6 +61,32 @@ public class TestRunner {
                 dir.addPerson(new Student("S997", "New One", "new.one@sit.edu", 2)) == null);
     }
 
+    private static void testIdValidation() {
+        DirectoryManager dir = new DirectoryManager();
+        SeedData.load(dir);
+        check("ID containing the file separator | refused",
+                dir.addPerson(new Student("s|9", "Pipe Id", "pipe@sit.edu", 1)) != null);
+        check("IDs containing , ; : refused (they would break the skill lines)",
+                dir.addPerson(new Student("s,1", "Comma Id", "comma@sit.edu", 1)) != null
+                        && dir.addPerson(new Student("s;1", "Semi Id", "semi@sit.edu", 1)) != null
+                        && dir.addPerson(new Student("s:1", "Colon Id", "colon@sit.edu", 1)) != null);
+        check("normal ID still accepted",
+                dir.addPerson(new Student("S2020", "Normal Id", "normal@sit.edu", 2)) == null);
+        try {
+            SessionManager sm = new SessionManager(dir);
+            sm.endorse("S2020", "S001", "Java Basics");
+            FileHandler.save(dir, "test_ids.txt");
+            DirectoryManager back = new DirectoryManager();
+            FileHandler.load(back, "test_ids.txt");
+            check("saved file without | IDs reloads cleanly", back.find("S2020") != null);
+            check("endorsement survives save+load exactly once",
+                    back.find("S001") != null && back.find("S001").totalEndorsements() == 1);
+            java.nio.file.Files.deleteIfExists(Paths.get("test_ids.txt"));
+        } catch (Exception e) {
+            check("ID file round-trip throws no exception", false);
+        }
+    }
+
     private static void testSaveLoadSpecialCharacters() {
         DirectoryManager dir = new DirectoryManager();
         Student s = new Student("S201", "Ab#1, Ali:;X |weird", "weird@sit.edu", 2);
@@ -76,7 +96,7 @@ public class TestRunner {
         Mentor m = new Mentor("M201", "Ment:;or | #1", "mx@sit.edu", "Mon; Tue | #3", 1);
         m.addOrUpdateSkill("C#, F# ; mix|pipe", 5);
         dir.addPerson(m);
-        dir.getRequests().add(new MentorshipRequest("S201", "M201", "topic # , : ; | mix", dir.getToday()));
+        dir.addRequest(new MentorshipRequest("S201", "M201", "topic # , : ; | mix", dir.getToday()));
         try {
             FileHandler.save(dir, "test_special.txt");
             DirectoryManager back = new DirectoryManager();
@@ -101,7 +121,6 @@ public class TestRunner {
         }
     }
 
-    /** Old progress-report files (raw text, no admin) must still load. */
     private static void testLegacyV1File() {
         DirectoryManager dir = new DirectoryManager();
         try {
@@ -190,11 +209,68 @@ public class TestRunner {
         check("next closing promotes the second waiter", w2.getStatus() == RequestStatus.PENDING);
     }
 
+    private static void testWaitlistNotStuck() {
+        DirectoryManager dir = new DirectoryManager();
+        SeedData.load(dir);
+        RequestManager rm = new RequestManager(dir);
+        rm.sendRequest("S001", "M001", "Java OOP");
+        rm.sendRequest("S002", "M001", "Java OOP");
+        MentorshipRequest r1 = dir.getRequests().get(0);
+        MentorshipRequest r2 = dir.getRequests().get(1);
+        rm.respond("M001", r1.getId(), true);
+        rm.respond("M001", r2.getId(), true);
+        rm.sendRequest("S003", "M001", "Java OOP");
+        rm.sendRequest("S004", "M001", "Java OOP");
+        MentorshipRequest w1 = dir.getRequests().get(2);
+        MentorshipRequest w2 = dir.getRequests().get(3);
+        rm.closeMentorship(r1.getId());
+        rm.respond("M001", w1.getId(), false);
+        check("declining a promoted waiter promotes the next one",
+                w1.getStatus() == RequestStatus.DECLINED && w2.getStatus() == RequestStatus.PENDING);
+
+        DirectoryManager dir2 = new DirectoryManager();
+        SeedData.load(dir2);
+        RequestManager rm2 = new RequestManager(dir2);
+        rm2.sendRequest("S001", "M001", "Java OOP");
+        rm2.sendRequest("S002", "M001", "Java OOP");
+        MentorshipRequest a1 = dir2.getRequests().get(0);
+        MentorshipRequest a2 = dir2.getRequests().get(1);
+        rm2.respond("M001", a1.getId(), true);
+        rm2.respond("M001", a2.getId(), true);
+        rm2.sendRequest("S003", "M001", "Java OOP");
+        rm2.sendRequest("S004", "M001", "Java OOP");
+        MentorshipRequest w3 = dir2.getRequests().get(2);
+        MentorshipRequest w4 = dir2.getRequests().get(3);
+        dir2.deletePerson("S001");
+        rm2.cleanupFor("S001");
+        check("deleting an accepted student promotes the first waiter",
+                w3.getStatus() == RequestStatus.PENDING && w4.getStatus() == RequestStatus.WAITLISTED);
+
+        DirectoryManager dir3 = new DirectoryManager();
+        SeedData.load(dir3);
+        RequestManager rm3 = new RequestManager(dir3);
+        rm3.sendRequest("S001", "M001", "Java OOP");
+        rm3.sendRequest("S002", "M001", "Java OOP");
+        MentorshipRequest b1 = dir3.getRequests().get(0);
+        MentorshipRequest b2 = dir3.getRequests().get(1);
+        rm3.respond("M001", b1.getId(), true);
+        rm3.respond("M001", b2.getId(), true);
+        rm3.sendRequest("S003", "M001", "Java OOP");
+        rm3.sendRequest("S004", "M001", "Java OOP");
+        MentorshipRequest w5 = dir3.getRequests().get(2);
+        MentorshipRequest w6 = dir3.getRequests().get(3);
+        rm3.closeMentorship(b1.getId());
+        dir3.advanceDays(8);
+        rm3.expireOldRequests();
+        check("expiring a promoted waiter promotes the next one",
+                w5.getStatus() == RequestStatus.EXPIRED && w6.getStatus() == RequestStatus.PENDING);
+    }
+
     private static void testMatchScores() {
         DirectoryManager dir = new DirectoryManager();
         SeedData.load(dir);
         MatchEngine engine = new MatchEngine(dir);
-        Student abel = (Student) dir.find("S001");   // goal: Java OOP
+        Student abel = (Student) dir.find("S001");
         Mentor extra = new Mentor("M004", "Second Java Mentor", "second@sit.edu", "Anytime", 5);
         extra.addOrUpdateSkill("Java OOP", 3);
         dir.addPerson(extra);
@@ -222,14 +298,14 @@ public class TestRunner {
         DirectoryManager dir = new DirectoryManager();
         SeedData.load(dir);
         MatchEngine engine = new MatchEngine(dir);
-        Student abel = (Student) dir.find("S001");   // goal: Java OOP, knows Java Basics level 2
+        Student abel = (Student) dir.find("S001");
         ArrayList<String> steps = engine.buildRoadmap(abel);
         String joined = String.join(" || ", steps);
         check("roadmap puts prerequisites first",
                 joined.indexOf("Programming Logic") >= 0
                         && joined.indexOf("Programming Logic") < joined.indexOf("Java Basics")
                         && joined.indexOf("Java Basics") < joined.indexOf("Java OOP"));
-        Student kidist = (Student) dir.find("S004"); // knows Java OOP level 3
+        Student kidist = (Student) dir.find("S004");
         check("skills at level 3+ are marked as already known",
                 String.join("\n", engine.buildRoadmap(kidist)).contains("already known"));
     }
@@ -263,6 +339,61 @@ public class TestRunner {
         check("rating bounds enforced", sm.logSession(r.getId(), "Again", 9).contains("between 1 and 5"));
         check("mentor session history shows the logged topic", sm.historyText("M001").contains("Polymorphism"));
         check("history of a mentor without sessions is empty", sm.historyForMentor("M002").isEmpty());
+    }
+
+    private static void testBugFixes() {
+        DirectoryManager dir = new DirectoryManager();
+        SeedData.load(dir);
+        RequestManager rm = new RequestManager(dir);
+        Mentor m = (Mentor) dir.find("M001");
+        rm.sendRequest("S001", "M001", "Java Basics");
+        rm.sendRequest("S002", "M001", "Java Basics");
+        m.setActiveMentees(2);
+        rm.sendRequest("S003", "M001", "Java Basics");
+        rm.sendRequest("S004", "M001", "Java Basics");
+        m.setActiveMentees(0);
+        dir.advanceDays(8);
+        rm.expireOldRequests();
+        check("two expiries promote two waiting students", rm.waitingCount("M001") == 0);
+
+        dir = new DirectoryManager();
+        SeedData.load(dir);
+        rm = new RequestManager(dir);
+        m = (Mentor) dir.find("M001");
+        m.setActiveMentees(2);
+        rm.sendRequest("S001", "M001", "Java Basics");
+        rm.sendRequest("S002", "M001", "Java Basics");
+        m.setActiveMentees(1);
+        rm.promoteFromWaitlist(m);
+        rm.sendRequest("S003", "M001", "Java Basics");
+        check("new student cannot jump the queue", rm.waitingCount("M001") == 2);
+        dir.deletePerson("S001");
+        rm.cleanupFor("S001");
+        check("deleting a pending student moves the queue", rm.waitingCount("M001") == 1);
+        check("deleted ID with history cannot be reused",
+                dir.register(new Student("S001", "New", "new@sit.edu", 1)) != null);
+        check("last admin is protected", dir.isLastAdmin("A001"));
+
+        dir = new DirectoryManager();
+        SeedData.load(dir);
+        rm = new RequestManager(dir);
+        rm.sendRequest("S004", "M001", "Data Structures");
+        check("no promotion with an open student request",
+                new SessionManager(dir).promote("S004").startsWith("Finish"));
+
+        boolean rejected = false;
+        try {
+            java.nio.file.Path f = Files.createTempFile("bad", ".txt");
+            Files.writeString(f, "V2|0\nS|S1|QQ==|bad-email|1||0|\n");
+            try {
+                FileHandler.load(new DirectoryManager(), f.toString());
+            } catch (FileHandler.PersistenceException e) {
+                rejected = true;
+            }
+        } catch (java.io.IOException e) {
+            rejected = false;
+        }
+        check("invalid saved record is reported, not dropped", rejected);
     }
 
     private static void testAdminLogin() {
