@@ -1,33 +1,32 @@
-/**
- * A student's request to a mentor. Time is counted in program days.
- */
+import java.time.LocalDate;
+
+/** A student's request to a mentor. (Owner: Member 3) */
 public class MentorshipRequest {
-    private static int nextId = 1;      // static: shared by all requests, gives each a new number
-    private int id;
-    private String studentId;
-    private String mentorId;
+    private static int nextId = 1;
+    private final int id;
+    private final String studentId;
+    private final String mentorId;
     private String topic;
     private RequestStatus status;
-    private int day;                    // the day it became (or last became) pending
+    private LocalDate date;   // date it became (or last became) pending
 
-    public MentorshipRequest(String studentId, String mentorId, String topic, int day) {
-        this.id = nextId;
-        nextId++;
+    public MentorshipRequest(String studentId, String mentorId, String topic, LocalDate date) {
+        this.id = nextId++;
         this.studentId = studentId;
         this.mentorId = mentorId;
-        this.topic = topic;
-        this.day = day;
+        this.topic = Skill.clean(topic);
+        this.date = date;
         this.status = RequestStatus.PENDING;
     }
 
-    /** Used when loading from the file: the ID is already known. */
-    public MentorshipRequest(int id, String studentId, String mentorId, String topic, RequestStatus status, int day) {
+    public MentorshipRequest(int id, String studentId, String mentorId, String topic,
+                             RequestStatus status, LocalDate date) {
         this.id = id;
         this.studentId = studentId;
         this.mentorId = mentorId;
         this.topic = topic;
         this.status = status;
-        this.day = day;
+        this.date = date;
         if (id >= nextId) nextId = id + 1;
     }
 
@@ -36,16 +35,21 @@ public class MentorshipRequest {
     public String getMentorId() { return mentorId; }
     public String getTopic() { return topic; }
     public RequestStatus getStatus() { return status; }
-    public void setStatus(RequestStatus status) { this.status = status; }
-    public int getDay() { return day; }
-    public void setDay(int day) { this.day = day; }
+    public void setStatus(RequestStatus s) { status = s; }
+    public LocalDate getDate() { return date; }
+    public void setDate(LocalDate d) { date = d; }
+
+    /** True while the request still needs action (delegates to the enum). */
+    public boolean isOpen() { return status.isOpen(); }
 
     public String toFileLine() {
-        return "R#" + id + "#" + studentId + "#" + mentorId + "#" + topic + "#" + status + "#" + day;
+        // topic is Base64-encoded so it may contain any characters
+        return "R|" + id + "|" + studentId + "|" + mentorId + "|" + FileHandler.enc(topic) + "|" + status + "|" + date;
     }
 
+    @Override
     public String toString() {
         return "#" + id + " student " + studentId + " -> mentor " + mentorId + " | topic: " + topic
-                + " | " + status + " (since day " + day + ")";
+                + " | " + status + " (since " + date + ")";
     }
 }

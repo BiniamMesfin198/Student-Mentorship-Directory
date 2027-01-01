@@ -1,54 +1,79 @@
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.stream.Collectors;
+
 /**
- * Sending, answering and expiring requests, plus the mentor waiting lists.
- * The waiting list is the requests with status WAITLISTED, in the order they
- * were made, so the first one waiting is always the first one promoted (FIFO).
+ * Sending, answering, expiring requests plus the mentor waiting lists. (Owner: Member 3)
+ * Final version adds the progress-report item "limit of 3 open requests per student"
+ * and uses the RequestStatus.isOpen() enum behaviour; stream pipelines replace the
+ * manual result loops in forMentor/forStudent.
  */
 public class RequestManager {
     public static final int EXPIRY_DAYS = 7;
-    private DirectoryManager dir;
+    /** Progress-report item: a student cannot spam more than 3 requests at once. */
+    public static final int MAX_OPEN_REQUESTS_PER_STUDENT = 3;
+
+    private final DirectoryManager dir;
+    // One FIFO queue per mentor: first student to wait is first to be promoted
+    private final HashMap<String, LinkedList<MentorshipRequest>> waitlists = new HashMap<>();
 
     public RequestManager(DirectoryManager dir) {
         this.dir = dir;
+        loadWaitlists();
     }
 
-    /** How many students are waiting for this mentor. */
-    public int waitingCount(String mentorId) {
-        int count = 0;
-        for (int i = 0; i < dir.getRequestCount(); i++) {
-            MentorshipRequest r = dir.getRequest(i);
-            if (r.getMentorId().equals(mentorId) && r.getStatus() == RequestStatus.WAITLISTED) count++;
+    /** Rebuilds the per-mentor FIFO queues (private, so no virtual call escapes the constructor). */
+    private void loadWaitlists() {
+        waitlists.clear();
+        for (MentorshipRequest r : dir.getRequests()) {
+            if (r.getStatus() == RequestStatus.WAITLISTED) addToWaitlist(r);
         }
-        return count;
     }
 
-    /** Version that takes IDs typed by the user, checks them, then calls the other version. */
+    /** Public rebuild used after data changes. */
+    public void rebuildWaitlists() {
+        loadWaitlists();
+    }
+
+    private void addToWaitlist(MentorshipRequest r) {
+        waitlists.computeIfAbsent(r.getMentorId(), k -> new LinkedList<>()).add(r);
+    }
+
+    public int waitingCount(String mentorId) {
+        LinkedList<MentorshipRequest> q = waitlists.get(mentorId);
+        return q == null ? 0 : q.size();
+    }
+
+    public long openRequestCount(String studentId) {
+        return dir.getRequests().stream()
+                .filter(r -> r.getStudentId().equals(studentId) && r.isOpen())
+                .count();
+    }
+
     public String sendRequest(String studentId, String mentorId, String topic) {
         Person s = dir.find(studentId);
         Person m = dir.find(mentorId);
         if (!(s instanceof Student)) return "No student with ID " + studentId + ".";
         if (!(m instanceof Mentor)) return "No mentor with ID " + mentorId + ".";
-        return sendRequest((Student) s, (Mentor) m, topic);
-    }
-
-    /** Overloaded version: works with the objects directly. */
-    public String sendRequest(Student student, Mentor mentor, String topic) {
+        Mentor mentor = (Mentor) m;
         if (mentor.getSkillLevel(topic) == 0) return mentor.getName() + " does not list the skill \"" + topic + "\".";
-        for (int i = 0; i < dir.getRequestCount(); i++) {
-            MentorshipRequest r = dir.getRequest(i);
-            boolean open = r.getStatus() == RequestStatus.PENDING || r.getStatus() == RequestStatus.ACCEPTED
-                    || r.getStatus() == RequestStatus.WAITLISTED;
-            if (open && r.getStudentId().equals(student.getId()) && r.getMentorId().equals(mentor.getId())) {
+        for (MentorshipRequest r : dir.getRequests()) {
+            if (r.isOpen() && r.getStudentId().equals(studentId) && r.getMentorId().equals(mentorId)) {
                 return "You already have an open request with this mentor (#" + r.getId() + ").";
             }
         }
-        MentorshipRequest req = new MentorshipRequest(student.getId(), mentor.getId(), topic, dir.getToday());
+        long openCount = openRequestCount(studentId);
+        if (openCount >= MAX_OPEN_REQUESTS_PER_STUDENT) {
+            return "You already have " + openCount + " open requests (limit "
+                    + MAX_OPEN_REQUESTS_PER_STUDENT + "). Wait for one to be answered or close a mentorship first.";
+        }
+        MentorshipRequest req = new MentorshipRequest(studentId, mentorId, topic, dir.getToday());
+        dir.getRequests().add(req);
         if (mentor.isFull()) {
             req.setStatus(RequestStatus.WAITLISTED);
-            dir.addRequest(req);
-            return "Mentor is full. You are number " + waitingCount(mentor.getId())
-                    + " on the waiting list (request #" + req.getId() + ").";
+            addToWaitlist(req);
+            return "Mentor is full. You are number " + waitingCount(mentorId) + " on the waiting list (request #" + req.getId() + ").";
         }
-        dir.addRequest(req);
         return "Request #" + req.getId() + " sent. It expires if unanswered for " + EXPIRY_DAYS + " days.";
     }
 
@@ -56,6 +81,7 @@ public class RequestManager {
         MentorshipRequest r = findRequest(requestId);
         if (r == null || !r.getMentorId().equals(mentorId)) return "That request is not addressed to you.";
         if (r.getStatus() != RequestStatus.PENDING) return "Request is " + r.getStatus() + ", so it cannot be answered.";
+        if (!(dir.find(mentorId) instanceof Mentor)) return "The mentor profile no longer exists.";
         Mentor mentor = (Mentor) dir.find(mentorId);
         if (!accept) {
             r.setStatus(RequestStatus.DECLINED);
@@ -71,35 +97,32 @@ public class RequestManager {
         MentorshipRequest r = findRequest(requestId);
         if (r == null || r.getStatus() != RequestStatus.ACCEPTED) return "Only ACCEPTED mentorships can be closed.";
         r.setStatus(RequestStatus.COMPLETED);
-        String message = "Mentorship #" + requestId + " completed.";
-        Person p = dir.find(r.getMentorId());
-        if (p instanceof Mentor) {
-            Mentor mentor = (Mentor) p;
+        Mentor mentor = (Mentor) dir.find(r.getMentorId());
+        String msg = "Mentorship #" + requestId + " completed.";
+        if (mentor != null) {
             mentor.setActiveMentees(mentor.getActiveMentees() - 1);
-            message += " " + promoteFromWaitlist(mentor);
+            msg += " " + promoteFromWaitlist(mentor);
         }
-        return message;
+        return msg;
     }
 
-    /** A place opened up: the student who has waited longest becomes PENDING. */
+    /** A free place opened up: the longest-waiting student becomes PENDING. */
     public String promoteFromWaitlist(Mentor mentor) {
-        for (int i = 0; i < dir.getRequestCount(); i++) {
-            MentorshipRequest r = dir.getRequest(i);
-            if (r.getMentorId().equals(mentor.getId()) && r.getStatus() == RequestStatus.WAITLISTED) {
-                r.setStatus(RequestStatus.PENDING);
-                r.setDay(dir.getToday());
-                return "Waiting-list request #" + r.getId() + " (student " + r.getStudentId() + ") is now PENDING.";
-            }
-        }
-        return "";
+        LinkedList<MentorshipRequest> q = waitlists.get(mentor.getId());
+        if (q == null || q.isEmpty()) return "";
+        MentorshipRequest next = q.poll();
+        next.setStatus(RequestStatus.PENDING);
+        next.setDate(dir.getToday());
+        return "Waiting-list request #" + next.getId() + " (student " + next.getStudentId() + ") is now PENDING.";
     }
 
-    /** Pending requests older than EXPIRY_DAYS become EXPIRED. */
+    /** Expiry now works on the real system clock (day offset 0), so no manual time skip
+     *  is needed any more — the skip-ahead option remains only for testing. */
     public int expireOldRequests() {
         int count = 0;
-        for (int i = 0; i < dir.getRequestCount(); i++) {
-            MentorshipRequest r = dir.getRequest(i);
-            if (r.getStatus() == RequestStatus.PENDING && dir.getToday() - r.getDay() > EXPIRY_DAYS) {
+        for (MentorshipRequest r : dir.getRequests()) {
+            if (r.getStatus() == RequestStatus.PENDING
+                    && ChronoUnit.DAYS.between(r.getDate(), dir.getToday()) > EXPIRY_DAYS) {
                 r.setStatus(RequestStatus.EXPIRED);
                 count++;
             }
@@ -107,42 +130,35 @@ public class RequestManager {
         return count;
     }
 
-    /** Called when a profile is deleted, so no open request points at nobody. */
+    /** Called when a profile is deleted so no request is left pointing at nobody. */
     public void cleanupFor(String personId) {
-        for (int i = 0; i < dir.getRequestCount(); i++) {
-            MentorshipRequest r = dir.getRequest(i);
+        for (MentorshipRequest r : dir.getRequests()) {
             if (!r.getStudentId().equals(personId) && !r.getMentorId().equals(personId)) continue;
             RequestStatus st = r.getStatus();
             if (st == RequestStatus.ACCEPTED && r.getStudentId().equals(personId)) {
                 Person m = dir.find(r.getMentorId());
                 if (m instanceof Mentor) ((Mentor) m).setActiveMentees(((Mentor) m).getActiveMentees() - 1);
             }
-            if (st == RequestStatus.PENDING || st == RequestStatus.ACCEPTED || st == RequestStatus.WAITLISTED) {
+            if (st.isOpen()) {
                 r.setStatus(RequestStatus.EXPIRED);
             }
         }
+        rebuildWaitlists();
     }
 
     public MentorshipRequest findRequest(int id) {
-        for (int i = 0; i < dir.getRequestCount(); i++) {
-            if (dir.getRequest(i).getId() == id) return dir.getRequest(i);
-        }
-        return null;
+        return dir.getRequests().stream().filter(r -> r.getId() == id).findFirst().orElse(null);
     }
 
-    public MentorshipRequest[] forMentor(String mentorId) {
-        int count = 0;
-        for (int i = 0; i < dir.getRequestCount(); i++) {
-            if (dir.getRequest(i).getMentorId().equals(mentorId)) count++;
-        }
-        MentorshipRequest[] result = new MentorshipRequest[count];
-        int k = 0;
-        for (int i = 0; i < dir.getRequestCount(); i++) {
-            if (dir.getRequest(i).getMentorId().equals(mentorId)) {
-                result[k] = dir.getRequest(i);
-                k++;
-            }
-        }
-        return result;
+    public ArrayList<MentorshipRequest> forMentor(String mentorId) {
+        return dir.getRequests().stream()
+                .filter(r -> r.getMentorId().equals(mentorId))
+                .collect(Collectors.toCollection(ArrayList::new));
+    }
+
+    public ArrayList<MentorshipRequest> forStudent(String studentId) {
+        return dir.getRequests().stream()
+                .filter(r -> r.getStudentId().equals(studentId))
+                .collect(Collectors.toCollection(ArrayList::new));
     }
 }
